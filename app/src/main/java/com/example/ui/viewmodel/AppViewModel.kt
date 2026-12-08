@@ -1,13 +1,35 @@
 package com.example.ui.viewmodel
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import androidx.lifecycle.AndroidViewModel
 import com.example.data.model.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.math.sqrt
 
-class AppViewModel : ViewModel() {
+class AppViewModel(application: Application) : AndroidViewModel(application), SensorEventListener {
+
+  private val sensorManager = application.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+  private val stepSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+  private val accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
+  private var initialStepCount = -1f
+
+  init {
+    stepSensor?.let {
+      sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+    }
+    accelSensor?.let {
+      sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+    }
+  }
 
   private val _userProfile = MutableStateFlow(UserProfile())
   val userProfile: StateFlow<UserProfile> = _userProfile.asStateFlow()
@@ -63,6 +85,38 @@ class AppViewModel : ViewModel() {
   )
   val auditLogs: StateFlow<List<AuditLogItem>> = _auditLogs.asStateFlow()
 
+  override fun onSensorChanged(event: SensorEvent?) {
+    if (event == null) return
+    if (event.sensor.type == Sensor.TYPE_STEP_COUNTER) {
+      val totalSteps = event.values[0]
+      if (initialStepCount < 0f) {
+        initialStepCount = totalSteps
+      }
+      val sessionSteps = (totalSteps - initialStepCount).toInt().coerceAtLeast(0)
+      _dailyWalk.update { current ->
+        val updatedSteps = current.steps + sessionSteps
+        val newDist = updatedSteps * 0.00075
+        val newCal = updatedSteps * 0.04
+        current.copy(
+          steps = updatedSteps,
+          distanceKm = String.format("%.2f", newDist).toDouble(),
+          caloriesBurned = newCal.toInt()
+        )
+      }
+    } else if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+      val x = event.values[0]
+      val y = event.values[1]
+      val z = event.values[2]
+      val gForce = sqrt((x * x + y * y + z * z).toDouble()) / SensorManager.GRAVITY_EARTH
+      // Fall detection threshold (> 2.7 G-force spike indicates sudden fall)
+      if (gForce > 2.7) {
+        triggerSosAlert("Fall Detected via Accelerometer Sensor!")
+      }
+    }
+  }
+
+  override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
   // Actions
   fun simulateWalkSteps(addedSteps: Int = 500) {
     _dailyWalk.update { current ->
@@ -103,7 +157,12 @@ class AppViewModel : ViewModel() {
     _auditLogs.update { listOf(AuditLogItem("l_${System.currentTimeMillis()}", "Created Contest: $title", "Just now", "Admin Alex", "INFO")) + it }
   }
 
-  fun triggerSosAlert() {
-    _auditLogs.update { listOf(AuditLogItem("l_${System.currentTimeMillis()}", "EMERGENCY SOS BROADCAST SENT TO ALL CONTACTS", "Just now", "Alex Morgan", "CRITICAL")) + it }
+  fun triggerSosAlert(customMessage: String = "EMERGENCY SOS BROADCAST SENT TO ALL CONTACTS") {
+    _auditLogs.update { listOf(AuditLogItem("l_${System.currentTimeMillis()}", customMessage, "Just now", "System Sensor", "CRITICAL")) + it }
+  }
+
+  override fun onCleared() {
+    super.onCleared()
+    sensorManager.unregisterListener(this)
   }
 }
