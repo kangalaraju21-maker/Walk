@@ -1,0 +1,6 @@
+{
+  "name": "Walk & Suraksha",
+  "description": "Walk & Suraksha - Premium Family Protection & Walking Rewards App",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
